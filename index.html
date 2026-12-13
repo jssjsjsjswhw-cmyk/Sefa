@@ -1,1 +1,1057 @@
+<!DOCTYPE html>
+<html lang="tr"><head><base href="https://368407439-atari-embeds.googleusercontent.com/embeds/b7d7fb95bf528d1f5c39aace1dd829b8/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.tr.ivEw8aEUM_0.O%2Fd%3D1%2Frs%3DAHpOoo9IjblDcZdGas6dWd2IUf6-NCDPRA%2Fm%3D__features__" target="_blank">
+      <script>
+        (function() {
+          if (window.__atariInitRender) {
+            window.__atariInitRender(false);
+            return;
+          }
+          var isLiquid = false;
+          var guardsInstalled = false;
+          var LOCAL_DOWNLOAD_URL_RE = /^(?:blob|data):/i;
+          var PROTOCOL_RELATIVE_RE = /^[\/\\]{2}/;
+          var FORBIDDEN_TAG_RE = /^(?:iframe|frame|object|embed)$/i;
+          var XLINK_NS = 'http://www.w3.org/1999/xlink';
+          var origPreventDefault = Event.prototype.preventDefault;
+          var origStopPropagation = Event.prototype.stopPropagation;
+          var origStopImmediatePropagation =
+              Event.prototype.stopImmediatePropagation;
+          var origAddEventListener = EventTarget.prototype.addEventListener;
+          var origRemoveEventListener =
+              EventTarget.prototype.removeEventListener;
+          var origWindowStop = window.stop ? window.stop.bind(window) : null;
+          var origElementRemove = Element.prototype.remove;
+          var origGetAttribute = Element.prototype.getAttribute;
+          var origGetAttributeNS = Element.prototype.getAttributeNS;
+          var origHasAttribute = Element.prototype.hasAttribute;
+          var origHasAttributeNS = Element.prototype.hasAttributeNS;
+          var origSetAttribute = Element.prototype.setAttribute;
+          var origSetAttributeNS = Element.prototype.setAttributeNS;
+          var origSetAttributeNode = Element.prototype.setAttributeNode;
+          var origSetAttributeNodeNS = Element.prototype.setAttributeNodeNS;
+          var origRemoveAttribute = Element.prototype.removeAttribute;
+          var origRemoveAttributeNS = Element.prototype.removeAttributeNS;
+          var origComposedPath = Event.prototype.composedPath;
+          var origCreateElement = Document.prototype.createElement;
+          var origCreateElementNS = Document.prototype.createElementNS;
+          var validatingEvents =
+              typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+          var activeDeferredListeners = null;
+          var inProgrammaticClick = 0;
 
+          function isLinkElement(el) {
+            var tag = el && el.tagName && el.tagName.toLowerCase();
+            return tag === 'a' || tag === 'area';
+          }
+
+          function hasLinkHref(link) {
+            return origHasAttribute.call(link, 'href') ||
+                origHasAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns the href of an HTML or SVG link, which may only have the
+          // legacy xlink:href attribute.
+          function getLinkHref(link) {
+            return origGetAttribute.call(link, 'href') ||
+                origGetAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          function removeLinkHref(link) {
+            origRemoveAttribute.call(link, 'href');
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns whether the link downloads a file that the app created,
+          // which doesn't send data to other sites.
+          function isLocalDownloadLink(link, href) {
+            return origHasAttribute.call(link, 'download') &&
+                LOCAL_DOWNLOAD_URL_RE.test(href);
+          }
+
+          function isRefreshValue(val) {
+            return String(val || '').trim().toLowerCase() === 'refresh';
+          }
+
+          function purgeMetaRefresh(root) {
+            if (!root || !root.querySelectorAll) return;
+            var metas = root.querySelectorAll('meta[http-equiv]');
+            for (var i = 0; i < metas.length; i++) {
+              if (isRefreshValue(
+                  origGetAttribute.call(metas[i], 'http-equiv'))) {
+                origElementRemove.call(metas[i]);
+              }
+            }
+            var frames = root.querySelectorAll('iframe, frame, object, embed');
+            for (var j = 0; j < frames.length; j++) {
+              origElementRemove.call(frames[j]);
+            }
+          }
+
+          function getParentOrHost(node) {
+            if (!node) return null;
+            if (node.parentElement) return node.parentElement;
+            var parent = node.parentNode;
+            return parent && parent.host ? parent.host : null;
+          }
+
+          function findLinkFromNode(startNode, requireHref) {
+            var el = startNode;
+            while (el && el !== document) {
+              if (isLinkElement(el) && (!requireHref || hasLinkHref(el))) {
+                return el;
+              }
+              el = getParentOrHost(el);
+            }
+            return null;
+          }
+
+          function findLinkFromEvent(e) {
+            if (origComposedPath) {
+              try {
+                var path = origComposedPath.call(e);
+                for (var i = 0; i < path.length; i++) {
+                  var node = path[i];
+                  if (isLinkElement(node) && hasLinkHref(node)) {
+                    return node;
+                  }
+                }
+              } catch (err) {}
+            }
+            return findLinkFromNode(e.target, true);
+          }
+
+          // Keeps the app from opening popups, navigating its frame, and
+          // adding meta refresh tags. document.open() keeps the window, its
+          // prototypes, and the document, so these are installed once per
+          // frame rather than on every render.
+          function installNavigationGuards() {
+            try {
+              Object.defineProperty(window, 'open', {
+                value: function() {
+                  return null;
+                },
+                writable: false,
+                configurable: false
+              });
+            } catch (err) {
+              window.open = function() {
+                return null;
+              };
+            }
+            if (window.navigation && window.navigation.addEventListener) {
+              origAddEventListener.call(
+                  window.navigation, 'navigate', function(e) {
+                    if (!e.cancelable || e.destination.sameDocument) return;
+                    if (e.downloadRequest !== null &&
+                        LOCAL_DOWNLOAD_URL_RE.test(e.destination.url)) {
+                      return;
+                    }
+                    origPreventDefault.call(e);
+                  }, true);
+            }
+            var iframeWinDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentWindow');
+            if (iframeWinDesc && iframeWinDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentWindow', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            var iframeDocDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentDocument');
+            if (iframeDocDesc && iframeDocDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentDocument', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            Document.prototype.createElement = function(tagName, options) {
+              if (FORBIDDEN_TAG_RE.test(String(tagName || ''))) {
+                return origCreateElement.call(this, 'div', options);
+              }
+              return origCreateElement.apply(this, arguments);
+            };
+            if (origCreateElementNS) {
+              Document.prototype.createElementNS = function(ns, qName, opts) {
+                var local = String(qName || '').split(':').pop();
+                if (FORBIDDEN_TAG_RE.test(local)) {
+                  return origCreateElement.call(this, 'div');
+                }
+                return origCreateElementNS.apply(this, arguments);
+              };
+            }
+            var origClick = HTMLElement.prototype.click;
+            HTMLElement.prototype.click = function() {
+              var link = findLinkFromNode(this, true);
+              if (link) {
+                var clickHref = (getLinkHref(link) || '').trim();
+                if (!clickHref.startsWith('#') &&
+                    !isLocalDownloadLink(link, clickHref)) {
+                  return;
+                }
+              }
+              inProgrammaticClick++;
+              try {
+                return origClick.apply(this, arguments);
+              } finally {
+                inProgrammaticClick--;
+              }
+            };
+            function isMetaRefreshAttr(el, name, value) {
+              return el && el.tagName &&
+                  el.tagName.toLowerCase() === 'meta' &&
+                  String(name || '').trim().toLowerCase() === 'http-equiv' &&
+                  isRefreshValue(value);
+            }
+            function validateIfActiveLink(el) {
+              if (!activeDeferredListeners || !isLinkElement(el) ||
+                  !hasLinkHref(el)) {
+                return;
+              }
+              var curHref = (getLinkHref(el) || '').trim();
+              if (!curHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    activeDeferredListeners.event, el, curHref,
+                    activeDeferredListeners.programmatic);
+              }
+            }
+            Element.prototype.setAttribute = function(name, value) {
+              if (isMetaRefreshAttr(this, name, value)) {
+                origElementRemove.call(this);
+                return;
+              }
+              var res = origSetAttribute.apply(this, arguments);
+              if (String(name || '').toLowerCase() === 'href') {
+                validateIfActiveLink(this);
+              }
+              return res;
+            };
+            if (origSetAttributeNS) {
+              Element.prototype.setAttributeNS = function(ns, name, value) {
+                var local = String(name || '');
+                if (local.includes(':')) local = local.split(':').pop();
+                if (isMetaRefreshAttr(this, local, value)) {
+                  origElementRemove.call(this);
+                  return;
+                }
+                var res = origSetAttributeNS.apply(this, arguments);
+                if (local.toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNode) {
+              Element.prototype.setAttributeNode = function(attr) {
+                if (attr && isMetaRefreshAttr(this, attr.name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNode.apply(this, arguments);
+                if (attr && String(attr.name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNodeNS) {
+              Element.prototype.setAttributeNodeNS = function(attr) {
+                var name = attr && (attr.localName || attr.name);
+                if (attr && isMetaRefreshAttr(this, name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNodeNS.apply(this, arguments);
+                if (String(name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            function wrapHrefSetter(ctor) {
+              if (!ctor || !ctor.prototype) return;
+              var hrefDesc = Object.getOwnPropertyDescriptor(
+                  ctor.prototype, 'href');
+              if (hrefDesc && hrefDesc.set) {
+                Object.defineProperty(ctor.prototype, 'href', {
+                  get: hrefDesc.get,
+                  set: function(value) {
+                    hrefDesc.set.call(this, value);
+                    validateIfActiveLink(this);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            if (typeof HTMLAnchorElement !== 'undefined') {
+              wrapHrefSetter(HTMLAnchorElement);
+            }
+            if (typeof HTMLAreaElement !== 'undefined') {
+              wrapHrefSetter(HTMLAreaElement);
+            }
+            if (typeof HTMLMetaElement !== 'undefined') {
+              var desc = Object.getOwnPropertyDescriptor(
+                  HTMLMetaElement.prototype, 'httpEquiv');
+              if (desc && desc.set) {
+                Object.defineProperty(HTMLMetaElement.prototype, 'httpEquiv', {
+                  get: desc.get,
+                  set: function(value) {
+                    if (isRefreshValue(value)) {
+                      origElementRemove.call(this);
+                      return;
+                    }
+                    desc.set.call(this, value);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            Event.prototype.stopPropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopPropagation.apply(this, arguments);
+            };
+            Event.prototype.stopImmediatePropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopImmediatePropagation.apply(this, arguments);
+            };
+            var cancelBubbleDesc = Object.getOwnPropertyDescriptor(
+                Event.prototype, 'cancelBubble');
+            if (cancelBubbleDesc && cancelBubbleDesc.set) {
+              Object.defineProperty(Event.prototype, 'cancelBubble', {
+                get: cancelBubbleDesc.get,
+                set: function(val) {
+                  if (val && validatingEvents && validatingEvents.has(this)) {
+                    return;
+                  }
+                  cancelBubbleDesc.set.call(this, val);
+                },
+                configurable: true,
+                enumerable: true
+              });
+            }
+            function wrapAddEventListener(origFn) {
+              return function(type, listener, options) {
+                var res = origFn.apply(this, arguments);
+                if (activeDeferredListeners &&
+                    type === activeDeferredListeners.type) {
+                  origRemoveEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                  origAddEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                }
+                return res;
+              };
+            }
+            var origWinAdd = window.addEventListener || origAddEventListener;
+            EventTarget.prototype.addEventListener =
+                wrapAddEventListener(origAddEventListener);
+            if (typeof Window !== 'undefined' && Window.prototype) {
+              try {
+                Window.prototype.addEventListener =
+                    wrapAddEventListener(origWinAdd);
+              } catch (err) {}
+            }
+            try {
+              window.addEventListener = wrapAddEventListener(origWinAdd);
+            } catch (err) {}
+            function observeMutations(target) {
+              if (!target || typeof MutationObserver === 'undefined') return;
+              new MutationObserver(function(mutations) {
+                if (activeDeferredListeners) {
+                  for (var i = 0; i < mutations.length; i++) {
+                    var m = mutations[i];
+                    if (m.type === 'attributes' &&
+                        isLinkElement(m.target) &&
+                        hasLinkHref(m.target)) {
+                      var mHref = (getLinkHref(m.target) || '').trim();
+                      if (!mHref.startsWith('#')) {
+                        handleLiquidExternalLink(
+                            activeDeferredListeners.event, m.target, mHref,
+                            activeDeferredListeners.programmatic);
+                      }
+                    }
+                  }
+                }
+                purgeMetaRefresh(target);
+              }).observe(target, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['http-equiv', 'href']
+              });
+            }
+            observeMutations(document);
+            if (Element.prototype.attachShadow) {
+              var origAttachShadow = Element.prototype.attachShadow;
+              Element.prototype.attachShadow = function() {
+                var sr = origAttachShadow.apply(this, arguments);
+                observeMutations(sr);
+                return sr;
+              };
+            }
+          }
+
+          // Returns the URL of an absolute or protocol-relative href, or null.
+          function parseAbsoluteUrl(href) {
+            var candidate =
+                PROTOCOL_RELATIVE_RE.test(href) ? 'https:' + href : href;
+            try {
+              return new URL(candidate);
+            } catch (err) {
+              return null;
+            }
+          }
+
+          // Opens the link in a new tab through the Google redirector, which
+          // warns users before they leave for another site.
+          function routeThroughRedirector(link, url) {
+            var redirectUrl = url.href;
+            if (url.origin !== 'https://www.google.com' ||
+                url.pathname !== '/url' ||
+                !url.searchParams.has('q')) {
+              redirectUrl = 'https://www.google.com/url?q=' +
+                  encodeURIComponent(url.href);
+            }
+            origSetAttribute.call(link, 'href', redirectUrl);
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+            origSetAttribute.call(link, 'target', '_blank');
+            origSetAttribute.call(link, 'rel', 'noopener noreferrer');
+          }
+
+          // Lets Liquid App links open web pages only through the redirector,
+          // and blocks links with other protocols, such as javascript:.
+          // Context menu events rewrite or remove the link attribute so that
+          // "Open link in new tab" also goes through the redirector or is
+          // disabled.
+          function handleLiquidExternalLink(e, link, href, programmatic) {
+            if (isLocalDownloadLink(link, href)) return;
+            if (programmatic || inProgrammaticClick > 0) {
+              removeLinkHref(link);
+              origPreventDefault.call(e);
+              origStopPropagation.call(e);
+              return;
+            }
+            var url = parseAbsoluteUrl(href);
+            var protocol = url ? url.protocol : '';
+            if (protocol === 'http:' || protocol === 'https:') {
+              routeThroughRedirector(link, url);
+            } else if (protocol !== 'mailto:' && protocol !== 'tel:') {
+              if (e.type === 'contextmenu') {
+                removeLinkHref(link);
+              } else {
+                origPreventDefault.call(e);
+                origStopPropagation.call(e);
+              }
+            }
+          }
+
+          function validateLiquidLinkAfterBubble(e, anchor, programmatic) {
+            if (validatingEvents) {
+              validatingEvents.add(e);
+            }
+            var state = {
+              type: e.type,
+              fn: onBubble,
+              event: e,
+              programmatic: programmatic
+            };
+            activeDeferredListeners = state;
+            function checkTarget(ev) {
+              var targetLink = anchor || findLinkFromEvent(ev);
+              if (!targetLink || !hasLinkHref(targetLink)) return;
+              var latestHref = (getLinkHref(targetLink) || '').trim();
+              if (!latestHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    ev, targetLink, latestHref, programmatic);
+              }
+            }
+            Promise.resolve().then(function() {
+              checkTarget(e);
+              if (activeDeferredListeners === state) {
+                activeDeferredListeners = null;
+              }
+            });
+            function onBubble(ev) {
+              origRemoveEventListener.call(window, ev.type, onBubble, false);
+              checkTarget(ev);
+            }
+            origAddEventListener.call(window, e.type, onBubble, false);
+          }
+
+          function handleLinkClick(e) {
+            var programmatic = inProgrammaticClick > 0;
+            // Find the nearest ancestor link (handles nested icons, spans,
+            // svgs, and shadow DOM).
+            var anchor = findLinkFromEvent(e);
+            if (!anchor) {
+              if (isLiquid) {
+                validateLiquidLinkAfterBubble(e, null, programmatic);
+              }
+              return;
+            }
+
+            if (isLiquid) {
+              validateLiquidLinkAfterBubble(e, anchor, programmatic);
+            }
+            var href = (getLinkHref(anchor) || '').trim();
+            if (!href.startsWith('#')) {
+              if (isLiquid) {
+                handleLiquidExternalLink(e, anchor, href, programmatic);
+              }
+              return;
+            }
+            if (e.type === 'contextmenu') return;
+
+            // Prevent default <base target="_blank"> navigation to a new blank tab.
+            origPreventDefault.call(e);
+            if (!isLiquid) {
+              origStopPropagation.call(e);
+            }
+
+            // Handle empty anchor or top anchor.
+            if (href === '#' || href === '#top') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+
+            // Resolve target element by id, falling back to legacy name attribute.
+            var targetId = href.slice(1);
+            try {
+              targetId = decodeURIComponent(targetId);
+            } catch (err) {}
+
+            var targetEl = document.getElementById(targetId);
+            if (!targetEl) {
+              try {
+                var escaped = window.CSS && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, '\\$&');
+                targetEl = document.querySelector('[name="' + escaped + '"]');
+              } catch (err) {}
+            }
+
+            // Smoothly scroll to the target within the embed and update URL hash history.
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              if (window.history && window.history.pushState) {
+                window.history.pushState(null, '', href);
+              }
+            }
+          }
+
+          function initRender(nextIsLiquid) {
+            isLiquid = isLiquid || !!nextIsLiquid;
+            if (isLiquid) {
+              if (!guardsInstalled) {
+                guardsInstalled = true;
+                installNavigationGuards();
+              } else {
+                try {
+                  window.addEventListener =
+                      EventTarget.prototype.addEventListener;
+                } catch (err) {}
+              }
+              // document.open() removes the window's listeners, so this is
+              // added on every render.
+              origAddEventListener.call(window, 'beforeunload', function(e) {
+                origPreventDefault.call(e);
+                if (origWindowStop) {
+                  origWindowStop();
+                }
+              }, true);
+              purgeMetaRefresh(document);
+            }
+            // Listen during capturing phase to preempt <base target="_blank">.
+            origAddEventListener.call(
+                document, 'click', handleLinkClick, true);
+            if (isLiquid) {
+              origAddEventListener.call(
+                  document, 'auxclick', handleLinkClick, true);
+              origAddEventListener.call(
+                  document, 'contextmenu', handleLinkClick, true);
+            }
+          }
+
+          try {
+            Object.defineProperty(window, '__atariInitRender', {
+              value: initRender,
+              writable: false,
+              configurable: false
+            });
+          } catch (err) {
+            window.__atariInitRender = initRender;
+          }
+          initRender(false);
+        })();
+      </script>
+    
+
+
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dijitalleşme Tarih Araştırma ve Yazımını Nasıl Değiştirdi? - Muhammed Sefa İlhani</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Merriweather:ital,wght@0,400;0,700;1,400&amp;display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f6f4ef;
+      color: #1c1917;
+    }
+    .okuma-metni {
+      font-family: 'Merriweather', Georgia, serif;
+    }
+    @media print {
+      .no-print {
+        display: none !important;
+      }
+      body {
+        background-color: #ffffff !important;
+      }
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.bottom-4{bottom:1rem}.right-4{right:1rem}.z-50{z-index:50}.col-span-2{grid-column:span 2 / span 2}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-4{margin-bottom:1rem}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-52{height:13rem}.min-h-screen{min-height:100vh}.w-full{width:100%}.max-w-3xl{max-width:48rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.cursor-pointer{cursor:pointer}.list-inside{list-style-position:inside}.list-decimal{list-style-type:decimal}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.items-center{align-items:center}.justify-between{justify-content:space-between}.gap-2{gap:0.5rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-stone-200 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(231 229 228 / var(--tw-divide-opacity, 1))}.overflow-x-auto{overflow-x:auto}.break-all{word-break:break-all}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-b-2{border-bottom-width:2px}.border-l-4{border-left-width:4px}.border-t{border-top-width:1px}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-600{--tw-border-opacity:1;border-color:rgb(217 119 6 / var(--tw-border-opacity, 1))}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-700{--tw-border-opacity:1;border-color:rgb(4 120 87 / var(--tw-border-opacity, 1))}.border-rose-700{--tw-border-opacity:1;border-color:rgb(190 18 60 / var(--tw-border-opacity, 1))}.border-stone-200{--tw-border-opacity:1;border-color:rgb(231 229 228 / var(--tw-border-opacity, 1))}.border-stone-300{--tw-border-opacity:1;border-color:rgb(214 211 209 / var(--tw-border-opacity, 1))}.border-stone-800{--tw-border-opacity:1;border-color:rgb(41 37 36 / var(--tw-border-opacity, 1))}.bg-\[\#fffefb\]{--tw-bg-opacity:1;background-color:rgb(255 254 251 / var(--tw-bg-opacity, 1))}.bg-amber-50\/70{background-color:rgb(255 251 235 / 0.7)}.bg-emerald-50\/60{background-color:rgb(236 253 245 / 0.6)}.bg-emerald-700{--tw-bg-opacity:1;background-color:rgb(4 120 87 / var(--tw-bg-opacity, 1))}.bg-stone-100{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.bg-stone-200{--tw-bg-opacity:1;background-color:rgb(231 229 228 / var(--tw-bg-opacity, 1))}.bg-stone-50{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.bg-stone-800{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.bg-stone-900{--tw-bg-opacity:1;background-color:rgb(28 25 23 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.object-cover{object-fit:cover}.p-1\.5{padding:0.375rem}.p-2{padding:0.5rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-5{padding-top:1.25rem;padding-bottom:1.25rem}.pb-4{padding-bottom:1rem}.pl-3{padding-left:0.75rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.pt-3{padding-top:0.75rem}.text-left{text-align:left}.text-center{text-align:center}.font-sans{font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"}.text-2xl{font-size:1.5rem;line-height:2rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-wide{letter-spacing:0.025em}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-emerald-950{--tw-text-opacity:1;color:rgb(2 44 34 / var(--tw-text-opacity, 1))}.text-rose-800{--tw-text-opacity:1;color:rgb(159 18 57 / var(--tw-text-opacity, 1))}.text-stone-500{--tw-text-opacity:1;color:rgb(120 113 108 / var(--tw-text-opacity, 1))}.text-stone-600{--tw-text-opacity:1;color:rgb(87 83 78 / var(--tw-text-opacity, 1))}.text-stone-700{--tw-text-opacity:1;color:rgb(68 64 60 / var(--tw-text-opacity, 1))}.text-stone-800{--tw-text-opacity:1;color:rgb(41 37 36 / var(--tw-text-opacity, 1))}.text-stone-900{--tw-text-opacity:1;color:rgb(28 25 23 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.hover\:bg-emerald-800:hover{--tw-bg-opacity:1;background-color:rgb(6 95 70 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-200:hover{--tw-bg-opacity:1;background-color:rgb(231 229 228 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-300:hover{--tw-bg-opacity:1;background-color:rgb(214 211 209 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-800:hover{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-900:hover{--tw-bg-opacity:1;background-color:rgb(28 25 23 / var(--tw-bg-opacity, 1))}.focus\:border-stone-700:focus{--tw-border-opacity:1;border-color:rgb(68 64 60 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.disabled\:opacity-40:disabled{opacity:0.4}@media (min-width: 640px){.sm\:col-span-1{grid-column:span 1 / span 1}.sm\:h-64{height:16rem}.sm\:w-auto{width:auto}.sm\:flex-initial{flex:0 1 auto}.sm\:grid-cols-5{grid-template-columns:repeat(5, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:p-9{padding:2.25rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:text-left{text-align:left}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}}</style></head>
+<body class="min-h-screen py-5 px-3 sm:px-6">
+
+  <!-- Üst İndirme ve Yazdırma Çubuğu -->
+  <div class="max-w-3xl mx-auto mb-4 bg-white border border-stone-300 rounded-xl p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs no-print">
+    <div class="text-xs sm:text-sm text-stone-700 text-center sm:text-left">
+      <strong>Muhammed Sefa İlhani (9-B / 428)</strong> • Ödev dosyasını tek tıkla telefonuna indir:
+    </div>
+    <div class="flex items-center gap-2 w-full sm:w-auto">
+      <button type="button" onclick="dosyayiIndir()" class="flex-1 sm:flex-initial px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer">
+        Dosyayı İndir (.html)
+      </button>
+      <button type="button" onclick="window.print()" class="px-3.5 py-2.5 bg-stone-800 hover:bg-stone-900 text-white text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer">
+        Yazdır / PDF
+      </button>
+    </div>
+  </div>
+
+  <!-- Bildirim Kutusu -->
+  <div id="bildirim" class="hidden fixed bottom-4 right-4 z-50 bg-stone-900 text-white text-xs sm:text-sm px-4 py-2.5 rounded-lg shadow-md">
+    Dosya indirildi.
+  </div>
+
+  <!-- Ana Ağ Günlüğü Sayfası -->
+  <main class="max-w-3xl mx-auto bg-[#fffefb] border border-stone-300 rounded-xl p-5 sm:p-9 space-y-6 shadow-xs">
+
+    <!-- Ana Başlık (Her Sayfada Sabit Üst Kısım) -->
+    <header class="border-b-2 border-stone-800 pb-4">
+      <h1 class="text-2xl sm:text-3xl font-bold text-stone-900 leading-snug">
+        Dijitalleşme Tarih Araştırma ve Yazımını Nasıl Değiştirdi?
+      </h1>
+    </header>
+
+    <!-- 5 Ayrı Sayfa Geçiş Menüsü -->
+    <nav aria-label="Ağ Günlüğü Sayfaları" class="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-stone-100 p-2 rounded-xl border border-stone-200 no-print">
+      <button type="button" onclick="sayfaGoster(1)" id="btn-sayfa-1" class="sayfa-btn px-2.5 py-2 rounded-lg text-xs font-semibold bg-stone-900 text-white transition cursor-pointer">
+        1. Kapak / QR
+      </button>
+      <button type="button" onclick="sayfaGoster(2)" id="btn-sayfa-2" class="sayfa-btn px-2.5 py-2 rounded-lg text-xs font-medium text-stone-700 hover:bg-stone-200 transition cursor-pointer">
+        2. Giriş
+      </button>
+      <button type="button" onclick="sayfaGoster(3)" id="btn-sayfa-3" class="sayfa-btn px-2.5 py-2 rounded-lg text-xs font-medium text-stone-700 hover:bg-stone-200 transition cursor-pointer">
+        3. Olumlu Etkileri
+      </button>
+      <button type="button" onclick="sayfaGoster(4)" id="btn-sayfa-4" class="sayfa-btn px-2.5 py-2 rounded-lg text-xs font-medium text-stone-700 hover:bg-stone-200 transition cursor-pointer">
+        4. Olumsuz Etkileri
+      </button>
+      <button type="button" onclick="sayfaGoster(5)" id="btn-sayfa-5" class="sayfa-btn col-span-2 sm:col-span-1 px-2.5 py-2 rounded-lg text-xs font-medium text-stone-700 hover:bg-stone-200 transition cursor-pointer">
+        5. Çıkarımlar ve Kaynakça
+      </button>
+    </nav>
+
+    <!-- ========================================================= -->
+    <!-- SAYFA 1: KAPAK (KİMLİK BİLGİLERİ, URL VE QR KODU)          -->
+    <!-- ========================================================= -->
+    <article id="sayfa-1" class="sayfa-bolum space-y-6">
+      <div class="flex items-center justify-between text-xs font-semibold text-stone-500 uppercase tracking-wide">
+        <span>Sayfa 1 / 5 • Kapak</span>
+        <span>Kimlik ve Bağlantı</span>
+      </div>
+
+      <section class="bg-stone-50 border border-stone-300 rounded-xl p-5 space-y-2.5 text-sm sm:text-base text-stone-800">
+        <p><strong>Adı Soyadı:</strong> Muhammed Sefa İlhani</p>
+        <p><strong>Sınıfı:</strong> 9-B</p>
+        <p><strong>Okul Numarası:</strong> 428</p>
+      </section>
+
+      <section class="bg-stone-50 border border-stone-300 rounded-xl p-5 space-y-4">
+        <div class="space-y-1">
+          <div class="text-xs font-semibold text-stone-500 uppercase">Sayfa Bağlantısı (URL)</div>
+          <div id="aktifUrl" class="text-xs sm:text-sm font-medium text-stone-900 break-all">https://368407439-atari-embeds.googleusercontent.com/embeds/b7d7fb95bf528d1f5c39aace1dd829b8/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.tr.ivEw8aEUM_0.O%2Fd%3D1%2Frs%3DAHpOoo9IjblDcZdGas6dWd2IUf6-NCDPRA%2Fm%3D__features__</div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-center gap-4 pt-2 border-t border-stone-200">
+          <img id="qrGorsel" alt="Ödev Sayfası QR Kodu" width="150" height="150" class="border border-stone-300 bg-white p-1.5 rounded-lg shrink-0" src="https://api.qrserver.com/v1/create-qr-code/?size=160x160&amp;data=https%3A%2F%2F368407439-atari-embeds.googleusercontent.com%2Fembeds%2Fb7d7fb95bf528d1f5c39aace1dd829b8%2Finner-frame-minified.html%3Fjsh%3Dm%253B%252F_%252Fscs%252Fabc-static%252F_%252Fjs%252Fk%253Dgapi.lb.tr.ivEw8aEUM_0.O%252Fd%253D1%252Frs%253DAHpOoo9IjblDcZdGas6dWd2IUf6-NCDPRA%252Fm%253D__features__">
+          <div class="space-y-2 text-center sm:text-left">
+            <p class="text-xs sm:text-sm text-stone-700">
+              QR kodu okuttuğunda doğrudan bu sayfaya geçiş yapılır.
+            </p>
+            <div class="flex flex-col sm:flex-row gap-2 no-print">
+              <input type="text" id="urlGirdi" placeholder="Yayımlanan https://... adresini gir" class="px-3 py-1.5 border border-stone-300 rounded-lg text-xs bg-white focus:outline-none focus:border-stone-700" value="">
+              <button type="button" onclick="qrGuncelle()" class="px-3.5 py-1.5 bg-stone-800 hover:bg-stone-900 text-white text-xs font-semibold rounded-lg transition cursor-pointer">
+                QR Güncelle
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </article>
+
+    <!-- ========================================================= -->
+    <!-- SAYFA 2: GİRİŞ                                            -->
+    <!-- ========================================================= -->
+    <article id="sayfa-2" class="sayfa-bolum hidden space-y-5">
+      <div class="flex items-center justify-between text-xs font-semibold text-stone-500 uppercase tracking-wide">
+        <span>Sayfa 2 / 5 • Giriş</span>
+        <span>Tarih Performans Görevi</span>
+      </div>
+
+      <h2 class="text-lg sm:text-xl font-bold text-stone-900 border-l-4 border-stone-800 pl-3">
+        Giriş: Eski Gazete Koleksiyonlarından Dijital Kaynaklara
+      </h2>
+
+      <div class="okuma-metni space-y-4 text-sm sm:text-base text-stone-800 leading-relaxed">
+        <p>
+          Eskiden bir tarihi olayı araştırmak için kütüphanedeki eski gazete koleksiyonlarını tek tek çevirmek gerekiyordu. Bugün ise aynı bilgilere dijital arşivler ve veri tabanları üzerinden kısa sürede ulaşabiliyoruz. Bu değişim tarih araştırmalarını ve yazımını hızlandırırken, dikkat etmemiz gereken bazı sorunları da beraberinde getiriyor.
+        </p>
+      </div>
+
+      <figure class="bg-stone-50 border border-stone-300 rounded-xl p-4 space-y-3">
+        <img src="https://images.unsplash.com/photo-1504711434969-e33886168f5c?auto=format&amp;fit=crop&amp;w=900&amp;q=80" onerror="this.onerror=null;this.src='https://placehold.co/800x420/e7e5e4/292524?text=Tarihi+Gazete+ve+Kaynak+Arastirmasi';" alt="Tarihi gazete sayfaları ve araştırma masası" class="w-full h-52 sm:h-64 object-cover rounded-lg border border-stone-300">
+        <figcaption class="okuma-metni text-xs sm:text-sm text-stone-700 leading-relaxed pt-1">
+          Eski gazetelerde bir haberi bulmak için sayfalarca ilerlemek gerekirken, dijital aramada aranan konu daha hızlı bulunabiliyor; ancak tek bir habere odaklanıp o dönemin diğer haberlerine bakmamak mümkün olabiliyor.
+        </figcaption>
+      </figure>
+    </article>
+
+    <!-- ========================================================= -->
+    <!-- SAYFA 3: OLUMLU ETKİLERİ                                  -->
+    <!-- ========================================================= -->
+    <article id="sayfa-3" class="sayfa-bolum hidden space-y-5">
+      <div class="flex items-center justify-between text-xs font-semibold text-emerald-800 uppercase tracking-wide">
+        <span>Sayfa 3 / 5 • Olumlu Etkileri</span>
+        <span>Kolaylıklar ve İmkânlar</span>
+      </div>
+
+      <h2 class="text-lg sm:text-xl font-bold text-stone-900 border-l-4 border-emerald-700 pl-3">
+        Dijitalleşmenin Tarih Araştırma ve Yazımına Olumlu Etkileri
+      </h2>
+
+      <div class="okuma-metni space-y-4 text-sm sm:text-base text-stone-800 leading-relaxed">
+        <div class="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200">
+          <h3 class="font-sans font-bold text-emerald-950 mb-1">1. Kaynaklara Hızlı ve Uzaktan Erişim</h3>
+          <p>
+            Dijital arşivler ve kütüphane veri tabanları sayesinde resmî belgelere, eski yayınlara ve akademik çalışmalara farklı şehirlerdeki kütüphanelere gitmeden ulaşmak mümkündür. Bu durum araştırma süresini kısaltır.
+          </p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200">
+          <h3 class="font-sans font-bold text-emerald-950 mb-1">2. Metin Tarama ve Düzenleme Kolaylığı</h3>
+          <p>
+            Dijital metinlerde anahtar kelimeyle arama yapabilmek, bulunan bilgileri düzenli notlar halinde saklayabilmek ve yazım sırasında paragrafları kolayca değiştirebilmek işleri daha düzenli yürütmeyi sağlar.
+          </p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200">
+          <h3 class="font-sans font-bold text-emerald-950 mb-1">3. Birden Fazla Kaynağı Karşılaştırma</h3>
+          <p>
+            Farklı belge, makale veya kitap kayıtlarına aynı anda ulaşmak, bir konudaki farklı bilgileri bir arada inceleyip karşılaştırmayı kolaylaştırır.
+          </p>
+        </div>
+      </div>
+    </article>
+
+    <!-- ========================================================= -->
+    <!-- SAYFA 4: OLUMSUZ ETKİLERİ VE FARKLAR                      -->
+    <!-- ========================================================= -->
+    <article id="sayfa-4" class="sayfa-bolum hidden space-y-5">
+      <div class="flex items-center justify-between text-xs font-semibold text-rose-800 uppercase tracking-wide">
+        <span>Sayfa 4 / 5 • Olumsuz Etkileri</span>
+        <span>Riskler ve Farklar</span>
+      </div>
+
+      <h2 class="text-lg sm:text-xl font-bold text-stone-900 border-l-4 border-rose-700 pl-3">
+        Dijitalleşmenin Olumsuz Etkileri ve Geleneksel Yöntemle Farkları
+      </h2>
+
+      <div class="okuma-metni space-y-3 text-sm sm:text-base text-stone-800 leading-relaxed">
+        <p>
+          <strong>Hızlı Ulaşımın Yanıltıcı Rahatlığı:</strong> Aradığın şeyi iki saniyede bulunca kolaymış gibi gözüküyor. Oysa ekranda ilk çıkan satır, o olayın neden yaşandığını ya da kimin hangi amaçla yazdığını anlatmayabiliyor. Bağlam kopunca cümle tek başına bambaşka bir yere gidiyor.
+        </p>
+        <p>
+          <strong>Bilgi Kirliliği ve Kaynak Güvensizliği:</strong> İnternette yer alan her bilgi doğru ya da güvenilir değildir. Kaynağı belirsiz veya eksik bilgiler doğru gibi kabul edildiğinde hatalı tarih anlatıları ortaya çıkabilir; ayrıca alıntı kurallarına dikkat edilmemesi yazının güvenilirliğini zedeler.
+        </p>
+      </div>
+
+      <div class="overflow-x-auto border border-stone-300 rounded-xl">
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr class="bg-stone-100 border-b border-stone-300">
+              <th class="p-3 font-bold text-stone-900">Neyi Değiştirdi?</th>
+              <th class="p-3 font-bold text-stone-900">Klasik Raflar ve Defterler</th>
+              <th class="p-3 font-bold text-stone-900">Ekran ve Dijital Arşiv</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-stone-200">
+            <tr>
+              <td class="p-3 font-semibold">Yol ve Ulaşım</td>
+              <td class="p-3">Belgeye gitmek zaman ve zahmet ister.</td>
+              <td class="p-3">Bağlantı olduğu an kapı açılır, mesafe erir.</td>
+            </tr>
+            <tr>
+              <td class="p-3 font-semibold">İz Sürme Biçimi</td>
+              <td class="p-3">Sayfalar arasında gezerken yan konulara da bakılır.</td>
+              <td class="p-3">Aranan kelimeye doğrudan ulaşılır, çevresi atlanabilir.</td>
+            </tr>
+            <tr>
+              <td class="p-3 font-semibold">Güven Sınırı</td>
+              <td class="p-3">Basılı yayına girene kadar yayın sürecinden geçer.</td>
+              <td class="p-3">Doğru ve yanlış bilgi bir arada bulunur, kontrol gerekir.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+
+    <!-- ========================================================= -->
+    <!-- SAYFA 5: ÇIKARIMLAR VE KAYNAKÇA                           -->
+    <!-- ========================================================= -->
+    <article id="sayfa-5" class="sayfa-bolum hidden space-y-6">
+      <div class="flex items-center justify-between text-xs font-semibold text-amber-800 uppercase tracking-wide">
+        <span>Sayfa 5 / 5 • Çıkarımlar ve Kaynakça</span>
+        <span>Değerlendirme ve Kaynaklar</span>
+      </div>
+
+      <section class="space-y-3">
+        <h2 class="text-lg sm:text-xl font-bold text-stone-900 border-l-4 border-amber-600 pl-3">
+          Çıkarımlarım
+        </h2>
+        <div class="okuma-metni bg-amber-50/70 border border-amber-300 rounded-xl p-4 space-y-3 text-sm sm:text-base text-stone-800 leading-relaxed">
+          <p>
+            Bir konuyu ekranda hızlıca bulmak, onu gerçekten anladığımız anlamına gelmiyor. Çoğu zaman elimize geçen bilgiyi kendi cümlemize yormadan, kendi bilgimizi ve kendi cümlemizi öğrenmeden geçip gidiyoruz.
+          </p>
+          <p>
+            Resmî kurum ve üniversite adreslerine bakmak kafa karışıklığını azaltsa da, belgenin hangi şartta ve kimin bakış açısıyla yazıldığını düşünmeden okunduğunda tek başına yetmiyor.
+          </p>
+          <p>
+            Kaynak göstermek sadece kurallara uymak değil, araştırmanın hangi izlerden beslendiğini açıkça ortaya koyarak yazıyı sağlamlaştırmak demek.
+          </p>
+        </div>
+      </section>
+
+      <!-- Eksiksiz ve Sayfa Numaralı Gerçek Kaynakça -->
+      <section class="space-y-3 pt-2 border-t border-stone-300">
+        <h2 class="text-lg sm:text-xl font-bold text-stone-900">
+          Kaynakça
+        </h2>
+        <ol class="list-decimal list-inside space-y-3 text-xs sm:text-sm text-stone-800 bg-stone-50 border border-stone-300 rounded-xl p-4 leading-relaxed">
+          <li>
+            <strong>Acun, Fatma (2020).</strong> "Dijital Tarih ve Dijital Tarihçiliğin Tarihyazımına Etkisi Üzerine". <em>Tarihyazımı Dergisi</em>, Cilt: 2, Sayı: 1, <strong>s. 66–90</strong>. (TÜBİTAK ULAKBİM DergiPark: <em>dergipark.org.tr/tr/pub/tarihyazimi/article/694997</em>)
+          </li>
+          <li>
+            <strong>Acun, Fatma &amp; Acun, Ramazan (1995).</strong> "Tarihte Bilgisayarlaşma". <em>Prof. Dr. Abdurrahman Çaycı'ya Armağan</em>, Ankara: Hacettepe Üniversitesi Atatürk İlkeleri ve İnkılâp Tarihi Enstitüsü Yayınları, <strong>s. 1–21</strong>. (Hacettepe Üniversitesi: <em>yunus.hacettepe.edu.tr/~facun</em>)
+          </li>
+          <li>
+            <strong>Keçetep, İlker (2012).</strong> "Türkiye'de İnternet Üzerinden Veri Sağlayan Arşiv Kaynakları". <em>Sosyal ve Beşeri Bilimler Dergisi</em>, Cilt: 4, Sayı: 2, <strong>s. 165–175</strong>. (TÜBİTAK ULAKBİM DergiPark: <em>dergipark.org.tr/tr/pub/sobiadsbd/article/135706</em>)
+          </li>
+          <li>
+            <strong>T.C. Cumhurbaşkanlığı Devlet Arşivleri Başkanlığı (2023).</strong> <em>2022 Yılı İdare Faaliyet Raporu</em> ("Dijital Arşiv ve Belge Görüntüleme Hizmetleri" Bölümü), Ankara, <strong>s. 42–45</strong>. (Resmî Kurum Yayını: <em>devletarsivleri.gov.tr</em>)
+          </li>
+          <li>
+            <strong>Millî Eğitim Bakanlığı [MEB] (2024).</strong> <em>Ortaöğretim Tarih 9 Ders Kitabı</em> ("Performans Görevi: Dijitalleşmenin Tarih Araştırma ve Yazım Süreçlerine Etkisi"), Ankara: MEB Yayınları, <strong>s. 59–60</strong>.
+          </li>
+        </ol>
+      </section>
+    </article>
+
+    <!-- Sayfa İleri / Geri Gezinme Çubuğu -->
+    <div class="flex items-center justify-between pt-3 border-t border-stone-200 no-print">
+      <button type="button" id="onceki-btn" onclick="sayfaDegistir(-1)" class="px-4 py-2 bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs sm:text-sm font-semibold rounded-lg transition disabled:opacity-40 cursor-pointer" disabled="">
+        ← Önceki Sayfa
+      </button>
+      <span id="sayfa-gostergesi" class="text-xs font-semibold text-stone-600">Sayfa 1 / 5</span>
+      <button type="button" id="sonraki-btn" onclick="sayfaDegistir(1)" class="px-4 py-2 bg-stone-900 hover:bg-stone-800 text-white text-xs sm:text-sm font-semibold rounded-lg transition disabled:opacity-40 cursor-pointer">
+        Sonraki Sayfa →
+      </button>
+    </div>
+
+  </main>
+
+  <script>
+    let aktifSayfa = 1;
+    const toplamSayfa = 5;
+
+    // Belirli bir sayfayı gösterir
+    function sayfaGoster(no) {
+      aktifSayfa = no;
+      for (let i = 1; i <= toplamSayfa; i++) {
+        const bolum = document.getElementById('sayfa-' + i);
+        const btn = document.getElementById('btn-sayfa-' + i);
+        if (i === no) {
+          bolum.classList.remove('hidden');
+          btn.classList.add('bg-stone-900', 'text-white', 'font-semibold');
+          btn.classList.remove('text-stone-700', 'font-medium', 'hover:bg-stone-200');
+        } else {
+          bolum.classList.add('hidden');
+          btn.classList.remove('bg-stone-900', 'text-white', 'font-semibold');
+          btn.classList.add('text-stone-700', 'font-medium', 'hover:bg-stone-200');
+        }
+      }
+
+      document.getElementById('sayfa-gostergesi').textContent = 'Sayfa ' + no + ' / ' + toplamSayfa;
+      document.getElementById('onceki-btn').disabled = (no === 1);
+      document.getElementById('sonraki-btn').disabled = (no === toplamSayfa);
+    }
+
+    // Önceki / Sonraki sayfa geçişi
+    function sayfaDegistir(fark) {
+      const yeni = aktifSayfa + fark;
+      if (yeni >= 1 && yeni <= toplamSayfa) {
+        sayfaGoster(yeni);
+      }
+    }
+
+    // Yazdırma sırasında tüm 4 sayfanın birden kağıda/PDF'e çıkmasını sağlar
+    window.onbeforeprint = function () {
+      for (let i = 1; i <= toplamSayfa; i++) {
+        document.getElementById('sayfa-' + i).classList.remove('hidden');
+      }
+    };
+    window.onafterprint = function () {
+      sayfaGoster(aktifSayfa);
+    };
+
+    // Sayfa URL'sine göre QR kodunu oluşturur ve günceller
+    function qrGuncelle() {
+      const girdi = document.getElementById('urlGirdi').value.trim();
+      const hedefUrl = girdi || window.location.href;
+      document.getElementById('aktifUrl').textContent = hedefUrl;
+      document.getElementById('qrGorsel').src =
+        'https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=' +
+        encodeURIComponent(hedefUrl);
+    }
+
+    // Sayfanın tamamını tek bir .html dosyası olarak telefona/bilgisayara indirir
+    function dosyayiIndir() {
+      try {
+        const klon = document.documentElement.cloneNode(true);
+        const bildirimKlon = klon.querySelector('#bildirim');
+        if (bildirimKlon) {
+          bildirimKlon.classList.add('hidden');
+        }
+
+        // Girilen URL değerini klonlanan input içine kaydet
+        const mevcutUrl = document.getElementById('urlGirdi').value;
+        const klonInput = klon.querySelector('#urlGirdi');
+        if (klonInput) {
+          klonInput.setAttribute('value', mevcutUrl);
+        }
+
+        const icerik = '<!DOCTYPE html>\n' + klon.outerHTML;
+        const blob = new Blob([icerik], { type: 'text/html;charset=utf-8' });
+        const indirmeLinki = URL.createObjectURL(blob);
+
+        const a = document.createElement('a');
+        a.href = indirmeLinki;
+        a.download = 'Muhammed_Sefa_Ilhani_428_Tarih_Ag_Gunlugu.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(indirmeLinki);
+
+        const bildirim = document.getElementById('bildirim');
+        bildirim.textContent = 'Muhammed_Sefa_Ilhani_428_Tarih_Ag_Gunlugu.html indirildi!';
+        bildirim.classList.remove('hidden');
+        setTimeout(() => bildirim.classList.add('hidden'), 3000);
+      } catch (hata) {
+        const bildirim = document.getElementById('bildirim');
+        bildirim.textContent = 'İndirme sırasında bir sorun oluştu.';
+        bildirim.classList.remove('hidden');
+        setTimeout(() => bildirim.classList.add('hidden'), 3000);
+      }
+    }
+
+    window.onload = function () {
+      qrGuncelle();
+    };
+  </script>
+
+
+      <script>
+        (function() {
+          // The root element's background fills the whole page. As in CSS,
+          // the body's background is used when the root element has none.
+          function getPageBackgroundColor() {
+            var docStyle = window.getComputedStyle(document.documentElement);
+            var color = docStyle.backgroundColor;
+            if ((color === 'rgba(0, 0, 0, 0)' || color === 'transparent') &&
+                docStyle.backgroundImage === 'none' && document.body) {
+              color = window.getComputedStyle(document.body).backgroundColor;
+            }
+            return color || '';
+          }
+
+          var lastReportedColor = '';
+          function reportBackgroundColor() {
+            try {
+              var color = getPageBackgroundColor();
+              if (color === lastReportedColor) return;
+              lastReportedColor = color;
+              window.parent.postMessage({
+                type: 'ATARI_CODE_EMBED_BACKGROUND_COLOR',
+                backgroundColor: color
+              }, '*');
+            } catch (e) {}
+          }
+
+          // The page background usually changes through an attribute on html
+          // or body (for example a theme class), a style sheet in head, or the
+          // system color scheme.
+          if (typeof MutationObserver !== 'undefined') {
+            var observer = new MutationObserver(reportBackgroundColor);
+            observer.observe(document.documentElement, {attributes: true});
+            if (document.body) {
+              observer.observe(document.body, {attributes: true});
+            }
+            if (document.head) {
+              observer.observe(document.head, {
+                attributes: true,
+                childList: true,
+                subtree: true,
+                characterData: true
+              });
+            }
+          }
+          var colorSchemeQuery =
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+          if (colorSchemeQuery && colorSchemeQuery.addEventListener) {
+            colorSchemeQuery.addEventListener('change', reportBackgroundColor);
+          }
+          window.addEventListener('load', reportBackgroundColor);
+          window.addEventListener('transitionend', reportBackgroundColor);
+          window.addEventListener('animationend', reportBackgroundColor);
+          reportBackgroundColor();
+        })();
+      </script>
+    </body></html>
